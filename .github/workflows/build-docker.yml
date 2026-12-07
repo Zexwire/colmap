@@ -12,6 +12,7 @@ on:
 
 env:
   IS_RELEASE: ${{ github.event_name == 'release' || startsWith(github.ref, 'refs/tags') }}
+  DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE || 'colmap/colmap' }}
   CCACHE_DIR: build/.ccache
   CCACHE_MAXSIZE: 100M
 
@@ -80,7 +81,7 @@ jobs:
           )
           docker build . \
             "${docker_args[@]}" \
-            --tag colmap/colmap:$dockertag
+            --tag "${DOCKERHUB_IMAGE}:$dockertag"
           # Extract updated build caches from the builder stage.
           docker build . \
             "${docker_args[@]}" \
@@ -90,9 +91,9 @@ jobs:
           mv build/cache-export/.ccache build/.ccache
           rm -rf build/cache-export
           if [[ "${{ env.IS_RELEASE }}" == "true" ]]; then
-            docker tag colmap/colmap:$dockertag colmap/colmap:latest
-            docker push colmap/colmap:$dockertag
-            docker push colmap/colmap:latest
+            docker tag "${DOCKERHUB_IMAGE}:$dockertag" "${DOCKERHUB_IMAGE}:latest"
+            docker push "${DOCKERHUB_IMAGE}:$dockertag"
+            docker push "${DOCKERHUB_IMAGE}:latest"
           fi
 
       - name: Cleanup compiler cache
@@ -109,3 +110,58 @@ jobs:
           key: ${{ steps.cache-ccache.outputs.key }}
           path: ${{ env.CCACHE_DIR }}
           cache-hit: ${{ steps.cache-ccache.outputs.cache-hit }}
+
+  build-arm64:
+    if: >-
+      github.event_name != 'release' ||
+      !(startsWith(github.ref_name, 'deps-') ||
+        startsWith(github.ref_name, 'models-') ||
+        startsWith(github.ref_name, 'datasets-'))
+    name: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v2.0.0
+        with:
+          preinstalled-runtimes: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to Docker Hub
+        if: ${{ env.IS_RELEASE == 'true' }}
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build ARM64 image
+        run: |
+          dockertag=$(date +%Y%m%d).${{ github.run_number }}
+          docker_args=(
+            --file docker/Dockerfile
+            --platform linux/arm64
+            --build-arg NVIDIA_CUDA_VERSION=13.0.3
+            --build-arg CUDA_ARCHITECTURES=121-real
+            --tag "${DOCKERHUB_IMAGE}:arm64"
+          )
+          if [[ "${{ env.IS_RELEASE }}" == "true" ]]; then
+            docker buildx build . \
+              "${docker_args[@]}" \
+              --tag "${DOCKERHUB_IMAGE}:${dockertag}-arm64" \
+              --push
+          else
+            docker buildx build . \
+              "${docker_args[@]}" \
+              --load
+          fi

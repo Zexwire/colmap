@@ -47,7 +47,7 @@ RUN apt-get update && \
         libceres-dev \
         libcurl4-openssl-dev \
         libssl-dev \
-        libmkl-full-dev
+        libopenblas-dev
 
 # Fix issue in Ubuntu's openimageio CMake config.
 # We don't depend on any of openimageio's OpenCV functionality,
@@ -66,7 +66,7 @@ RUN cd /colmap && \
         -GNinja \
         -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES} \
         -DCMAKE_INSTALL_PREFIX=/colmap-install \
-        -DBLA_VENDOR=Intel10_64lp && \
+        -DBLA_VENDOR=OpenBLAS && \
     ninja install
 
 #
@@ -103,10 +103,7 @@ RUN apt-get update && \
         libqt6svg6 \
         libcurl4 \
         libssl3t64 \
-        libmkl-locale \
-        libmkl-intel-lp64 \
-        libmkl-intel-thread \
-        libmkl-core && \
+        libopenblas0-pthread && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
