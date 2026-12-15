@@ -133,7 +133,7 @@ jobs:
           haskell: true
           large-packages: true
           docker-images: true
-          swap-storage: false
+          swap-storage: true
 
       - uses: actions/checkout@v7
 

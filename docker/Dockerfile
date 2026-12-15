@@ -11,7 +11,7 @@ FROM nvidia/cuda:${NVIDIA_CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION} AS builder
 # Set by BuildKit: amd64 or arm64.
 ARG TARGETARCH
 
-ARG CUDA_ARCHITECTURES=all-major
+ARG CUDA_ARCHITECTURES="75;80;86;87;89;90;100;120;121"
 ARG CCACHE_MAXSIZE=500M
 ENV QT_XCB_GL_INTEGRATION=xcb_egl
 ENV CCACHE_DIR=/colmap/build/.ccache
@@ -75,16 +75,17 @@ RUN mkdir -p /usr/include/opencv4
 COPY . /colmap
 
 # Build and install COLMAP.
-RUN cd /colmap && \
-    mkdir -p build/.ccache && \
+RUN --mount=type=cache,target=/colmap/build/.ccache \
+    cd /colmap && \
     ccache --zero-stats && \
-    cd build && \
+    mkdir -p build && cd build && \
     cmake .. \
         -GNinja \
         -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES} \
         -DCMAKE_INSTALL_PREFIX=/colmap-install \
         $(if [ "${TARGETARCH}" = "arm64" ]; then echo -DBLA_VENDOR=OpenBLAS; else echo -DBLA_VENDOR=Intel10_64lp; fi) && \
-    ninja install
+    ninja install && \
+    ccache --show-stats
 
 #
 # Stage to export build caches for CI round-tripping via actions/cache.
