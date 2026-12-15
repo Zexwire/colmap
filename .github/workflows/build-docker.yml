@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - release/*
+      - arm64-*
   pull_request:
     types: [ opened, synchronize, reopened ]
   release:
@@ -81,7 +82,7 @@ jobs:
           )
           docker build . \
             "${docker_args[@]}" \
-            --tag "${DOCKERHUB_IMAGE}:$dockertag"
+            --tag "${DOCKERHUB_IMAGE}:run-${{ github.run_id }}-amd64"
           # Extract updated build caches from the builder stage.
           docker build . \
             "${docker_args[@]}" \
@@ -91,9 +92,8 @@ jobs:
           mv build/cache-export/.ccache build/.ccache
           rm -rf build/cache-export
           if [[ "${{ env.IS_RELEASE }}" == "true" ]]; then
-            docker tag "${DOCKERHUB_IMAGE}:$dockertag" "${DOCKERHUB_IMAGE}:latest"
-            docker push "${DOCKERHUB_IMAGE}:$dockertag"
-            docker push "${DOCKERHUB_IMAGE}:latest"
+            # Staging tag; the publish-multiarch job creates <image>:<tag> and :latest.
+            docker push "${DOCKERHUB_IMAGE}:run-${{ github.run_id }}-amd64"
           fi
 
       - name: Cleanup compiler cache
@@ -112,6 +112,7 @@ jobs:
           cache-hit: ${{ steps.cache-ccache.outputs.cache-hit }}
 
   build-arm64:
+    # arm64 is built natively and only for releases, so pull requests do not pay for it.
     if: >-
       github.event_name != 'release' ||
       !(startsWith(github.ref_name, 'deps-') ||
@@ -119,6 +120,7 @@ jobs:
         startsWith(github.ref_name, 'datasets-'))
     name: ubuntu-24.04-arm
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:
@@ -138,30 +140,98 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      - name: Expose GitHub Actions runtime for the BuildKit cache
+        uses: crazy-max/ghaction-github-runtime@v3
+
       - name: Login to Docker Hub
-        if: ${{ env.IS_RELEASE == 'true' }}
         uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build ARM64 image
+      - name: Build and push ARM64 image
         run: |
-          dockertag=$(date +%Y%m%d).${{ github.run_number }}
-          docker_args=(
-            --file docker/Dockerfile
-            --platform linux/arm64
-            --build-arg NVIDIA_CUDA_VERSION=13.0.3
-            --build-arg CUDA_ARCHITECTURES=121-real
-            --tag "${DOCKERHUB_IMAGE}:arm64"
-          )
-          if [[ "${{ env.IS_RELEASE }}" == "true" ]]; then
-            docker buildx build . \
-              "${docker_args[@]}" \
-              --tag "${DOCKERHUB_IMAGE}:${dockertag}-arm64" \
-              --push
-          else
-            docker buildx build . \
-              "${docker_args[@]}" \
-              --load
+          set -euo pipefail
+          # Temporary per-run tag; publish-multiarch merges it with the amd64 image.
+          # CUDA_ARCHITECTURES is not set here: the Dockerfile default (all-major) applies.
+          image="${DOCKERHUB_IMAGE}:run-${{ github.run_id }}-arm64"
+          cache_scope="colmap-docker-arm64"
+          docker buildx build . \
+            --file docker/Dockerfile \
+            --platform linux/arm64 \
+            --build-arg NVIDIA_CUDA_VERSION=13.0.3 \
+            --cache-from "type=gha,scope=${cache_scope}" \
+            --cache-to "type=gha,mode=max,scope=${cache_scope}" \
+            --tag "$image" \
+            --push
+          # Print the platforms of a manifest as "os/arch,os/arch" (sorted, unique).
+          platforms_of() {
+            docker buildx imagetools inspect --raw "$1" | jq -r '
+              if (.manifests? | type) == "array" then
+                [.manifests[]
+                  | .platform?
+                  | select(type == "object")
+                  | select((.os | type) == "string" and (.architecture | type) == "string")
+                  | select(.os != "unknown" and .architecture != "unknown")
+                  | "\(.os)/\(.architecture)"
+                ] | unique | join(",")
+              else
+                "\(.os)/\(.architecture)"
+              end'
+          }
+          actual_platform="$(platforms_of "$image")"
+          if [[ "$actual_platform" != "linux/arm64" ]]; then
+            echo "Built image has unexpected platform: $actual_platform (expected linux/arm64)." >&2
+            exit 1
+          fi
+
+  publish-multiarch:
+    # One manifest list for both architectures: <image>:<date.run> and <image>:latest.
+    needs: [build, build-arm64]
+    if: >-
+      (github.event_name == 'release' || startsWith(github.ref, 'refs/tags')) &&
+      !(startsWith(github.ref_name, 'deps-') ||
+        startsWith(github.ref_name, 'models-') ||
+        startsWith(github.ref_name, 'datasets-'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Publish the multi-architecture tags
+        run: |
+          set -euo pipefail
+          dockertag="$(date +%Y%m%d).${{ github.run_number }}"
+          stage="${DOCKERHUB_IMAGE}:run-${{ github.run_id }}"
+          docker buildx imagetools create \
+            --tag "${DOCKERHUB_IMAGE}:${dockertag}" \
+            --tag "${DOCKERHUB_IMAGE}:latest" \
+            "${stage}-amd64" "${stage}-arm64"
+          # Print the platforms of a manifest as "os/arch,os/arch" (sorted, unique).
+          platforms_of() {
+            docker buildx imagetools inspect --raw "$1" | jq -r '
+              if (.manifests? | type) == "array" then
+                [.manifests[]
+                  | .platform?
+                  | select(type == "object")
+                  | select((.os | type) == "string" and (.architecture | type) == "string")
+                  | select(.os != "unknown" and .architecture != "unknown")
+                  | "\(.os)/\(.architecture)"
+                ] | unique | join(",")
+              else
+                "\(.os)/\(.architecture)"
+              end'
+          }
+          actual_platforms="$(platforms_of "${DOCKERHUB_IMAGE}:latest")"
+          if [[ "$actual_platforms" != "linux/amd64,linux/arm64" ]]; then
+            echo "Unexpected platforms in the published manifest: $actual_platforms" >&2
+            exit 1
           fi
