@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - release/*
+      - arm64-*
   pull_request:
     types: [ opened, synchronize, reopened ]
   release:
@@ -46,11 +47,11 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Restore compiler cache
-        uses: ./.github/actions/compiler-cache
+        uses: ./.github/actions/compiler-cache-amd64
         id: cache-ccache
         with:
           mode: restore
-          path: ${{ env.CCACHE_DIR }}/amd64
+          path: ${{ env.CCACHE_DIR }}
           key-suffix: docker-release_${{ env.IS_RELEASE }}
 
       - name: Set up QEMU
@@ -69,7 +70,7 @@ jobs:
       - name: Build and push amd64 image
         run: |
           set -euo pipefail
-          mkdir -p build/.ccache/amd64
+          mkdir -p build/.ccache
           docker_args=(
             --file docker/Dockerfile
             --build-arg CCACHE_MAXSIZE="${CCACHE_MAXSIZE}"
@@ -82,9 +83,9 @@ jobs:
             "${docker_args[@]}" \
             --target cache-export \
             --output type=local,dest=build/cache-export
-          rm -rf build/.ccache/amd64
-          mv build/cache-export/.ccache build/.ccache/amd64
-          rm -rf build/cache-export/amd64
+          rm -rf build/.ccache
+          mv build/cache-export/.ccache build/.ccache
+          rm -rf build/cache-export
           if [[ "${{ env.IS_RELEASE }}" == "true" ]]; then
             # Staging tag; the publish-multiarch job creates <image>:<tag> and :latest.
             docker push "${DOCKERHUB_IMAGE}:run-${{ github.run_id }}-amd64"
@@ -98,7 +99,7 @@ jobs:
           ccache --show-stats --verbose
 
       - name: Save compiler cache
-        uses: ./.github/actions/compiler-cache/amd64
+        uses: ./.github/actions/compiler-cache-amd64
         with:
           mode: save
           key: ${{ steps.cache-ccache.outputs.key }}
@@ -132,7 +133,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Restore compiler cache
-        uses: ./.github/actions/compiler-cache
+        uses: ./.github/actions/compiler-cache-arm64
         id: cache-ccache
         with:
           mode: restore
@@ -152,7 +153,7 @@ jobs:
       - name: Build and push arm64 image
         run: |
           set -euo pipefail
-          mkdir -p build/.ccache/arm64
+          mkdir -p build/.ccache
           docker_args=(
             --file docker/Dockerfile
             --build-arg CCACHE_MAXSIZE="${CCACHE_MAXSIZE}"
@@ -165,9 +166,9 @@ jobs:
             "${docker_args[@]}" \
             --target cache-export \
             --output type=local,dest=build/cache-export
-          rm -rf build/.ccache/arm64
-          mv build/cache-export/.ccache build/.ccache/arm64
-          rm -rf build/cache-export/arm64
+          rm -rf build/.ccache
+          mv build/cache-export/.ccache build/.ccache
+          rm -rf build/cache-export
           if [[ "${{ env.IS_RELEASE }}" == "true" ]]; then
             # Staging tag; the publish-multiarch job creates <image>:<tag> and :latest.
             docker push "${DOCKERHUB_IMAGE}:run-${{ github.run_id }}-arm64"
@@ -181,7 +182,7 @@ jobs:
           ccache --show-stats --verbose
 
       - name: Save compiler cache
-        uses: ./.github/actions/compiler-cache/arm64
+        uses: ./.github/actions/compiler-cache-arm64
         with:
           mode: save
           key: ${{ steps.cache-ccache.outputs.key }}
@@ -192,7 +193,7 @@ jobs:
     # One manifest list for both architectures: <image>:<date.run> and <image>:latest.
     needs: [build, build-arm64]
     if: >-
-      github.event_name != 'release' &&
+      github.event_name == 'release' &&
       !(startsWith(github.ref_name, 'deps-') ||
         startsWith(github.ref_name, 'models-') ||
         startsWith(github.ref_name, 'datasets-'))
