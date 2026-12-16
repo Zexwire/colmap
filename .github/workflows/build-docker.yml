@@ -47,11 +47,12 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Restore compiler cache
-        uses: ./.github/actions/compiler-cache-amd64
+        uses: ./.github/actions/compiler-cache
         id: cache-ccache
         with:
           mode: restore
           path: ${{ env.CCACHE_DIR }}
+          key-prefix: colmap-compiler-amd64
           key-suffix: docker-release_${{ env.IS_RELEASE }}
 
       - name: Set up QEMU
@@ -99,9 +100,10 @@ jobs:
           ccache --show-stats --verbose
 
       - name: Save compiler cache
-        uses: ./.github/actions/compiler-cache-amd64
+        uses: ./.github/actions/compiler-cache
         with:
           mode: save
+          key-prefix: colmap-compiler-amd64
           key: ${{ steps.cache-ccache.outputs.key }}
           path: ${{ env.CCACHE_DIR }}
           cache-hit: ${{ steps.cache-ccache.outputs.cache-hit }}
@@ -133,11 +135,12 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Restore compiler cache
-        uses: ./.github/actions/compiler-cache-arm64
+        uses: ./.github/actions/compiler-cache
         id: cache-ccache
         with:
           mode: restore
-          path: ${{ env.CCACHE_DIR }}/arm64
+          path: ${{ env.CCACHE_DIR }}
+          key-prefix: colmap-compiler-arm64
           key-suffix: docker-release_${{ env.IS_RELEASE }}
 
       - name: Set up Docker Buildx
@@ -182,9 +185,10 @@ jobs:
           ccache --show-stats --verbose
 
       - name: Save compiler cache
-        uses: ./.github/actions/compiler-cache-arm64
+        uses: ./.github/actions/compiler-cache
         with:
           mode: save
+          key-prefix: colmap-compiler-arm64
           key: ${{ steps.cache-ccache.outputs.key }}
           path: ${{ env.CCACHE_DIR }}
           cache-hit: ${{ steps.cache-ccache.outputs.cache-hit }}
